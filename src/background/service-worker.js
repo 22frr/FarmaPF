@@ -1,0 +1,21 @@
+const EDITOR_URL = chrome.runtime.getURL('src/editor/editor.html');
+let editorTabId = null;
+chrome.action.onClicked.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: EDITOR_URL }); const existing = tabs[0];
+  if (existing?.id) { editorTabId = existing.id; await chrome.tabs.update(existing.id, { active: true }); return; }
+  editorTabId = (await chrome.tabs.create({ url: EDITOR_URL })).id ?? null;
+});
+chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === editorTabId) editorTabId = null; });
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== 'PHARMAFLOW_APPEND_ASSIGNMENT') return false;
+  appendAssignment(message.assignment).then(() => sendResponse({ ok: true })).catch((error) => sendResponse({ ok: false, error: String(error) })); return true;
+});
+async function appendAssignment(assignment) {
+  const current = await chrome.storage.local.get({ pharmaflowDocument: null });
+  const document = current.pharmaflowDocument || { version: 1, blocks: [], assignments: [] };
+  document.assignments = [...(document.assignments || []), assignment];
+  await chrome.storage.local.set({ pharmaflowDocument: document });
+  const tabs = await chrome.tabs.query({ url: EDITOR_URL }); editorTabId = tabs[0]?.id ?? editorTabId;
+  if (!editorTabId) editorTabId = (await chrome.tabs.create({ url: EDITOR_URL })).id ?? null;
+  if (editorTabId) { await chrome.tabs.update(editorTabId, { active: true }); await chrome.tabs.sendMessage(editorTabId, { type: 'PHARMAFLOW_ASSIGNMENT_READY', assignment }).catch(() => undefined); }
+}

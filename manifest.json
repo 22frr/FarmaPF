@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "PharmaFlow",
+  "version": "0.1.0",
+  "description": "Herramienta local para organizar recetas PAMI y asignaciones de Kellerhoff.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["https://www.kellerhoff.com.ar/*"],
+  "action": { "default_title": "Abrir PharmaFlow" },
+  "background": { "service_worker": "src/background/service-worker.js", "type": "module" },
+  "content_scripts": [{ "matches": ["https://www.kellerhoff.com.ar/*"], "js": ["src/content/kellerhoff.js"], "css": ["src/content/kellerhoff.css"], "run_at": "document_idle" }]
+}
