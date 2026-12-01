@@ -13,7 +13,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 async function appendAssignment(assignment) {
   const current = await chrome.storage.local.get({ pharmaflowDocument: null });
   const document = current.pharmaflowDocument || { version: 1, blocks: [], assignments: [] };
-  document.assignments = [...(document.assignments || []), assignment];
+  if (!(document.assignments || []).some((item) => item.id === assignment.id)) document.assignments = [...(document.assignments || []), assignment];
   await chrome.storage.local.set({ pharmaflowDocument: document });
   const tabs = await chrome.tabs.query({ url: EDITOR_URL }); editorTabId = tabs[0]?.id ?? editorTabId;
   if (!editorTabId) editorTabId = (await chrome.tabs.create({ url: EDITOR_URL })).id ?? null;
