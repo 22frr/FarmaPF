@@ -27,14 +27,15 @@ function render() {
     if (block.type === 'freeText') { const node = document.createElement('div'); node.dataset.blockId = block.id; node.innerHTML = block.html || ''; editor.append(node); return; }
     const node = document.createElement('div'); node.className = 'recipe-block'; node.dataset.blockId = block.id; node.dataset.ayer = String(Boolean(block.ayer));
     node.innerHTML = `<div class="affiliate-name" contenteditable="true">${escapeHtml(block.name)}</div>`;
-    (block.recipes || []).forEach((recipe, index) => { if (index > 0) node.insertAdjacentHTML('beforeend', '<div class="doc-separator"></div>'); recipe.lines.forEach((line) => node.insertAdjacentHTML('beforeend', `<div class="recipe-line" contenteditable="true" data-line-id="${line.id}">${escapeHtml(lineText(line))}</div>`)); });
+    (block.recipes || []).forEach((recipe, index) => { if (index > 0) node.insertAdjacentHTML('beforeend', '<div class="doc-separator"></div>'); recipe.lines.forEach((line) => node.insertAdjacentHTML('beforeend', `<div class="recipe-line" contenteditable="true" data-line-id="${line.id}"${line.assignmentId ? ` data-assignment-id="${line.assignmentId}"` : ''}>${escapeHtml(lineText(line))}</div>`)); });
     editor.append(node);
     const next = documentState.blocks[documentState.blocks.indexOf(block) + 1];
     if (!next || next.type !== 'separator') { const hr = document.createElement('div'); hr.className = 'doc-separator'; hr.dataset.blockId = crypto.randomUUID(); editor.append(hr); }
   });
 }
-function parseLine(text, id) { const match = String(text || '').trim().match(/^(\d+)\s+(.+)$/); return { id: id || crypto.randomUUID(), quantity: match ? Number(match[1]) : 1, medication: match ? match[2].trim() : String(text || '').trim() }; }
+function parseLine(text, id, assignmentId = null) { const match = String(text || '').trim().match(/^(\d+)\s+(.+)$/); return { id: id || crypto.randomUUID(), quantity: match ? Number(match[1]) : 1, medication: match ? match[2].trim() : String(text || '').trim(), ...(assignmentId ? { assignmentId } : {}) }; }
 function updateFromEditor() {
+  const previousAssignmentIds = new Set((documentState.assignments || []).map((assignment) => assignment.id));
   documentState.blocks = [...editor.children].map((node) => {
     const element = node;
     if (element.classList.contains('doc-separator')) return { id: element.dataset.blockId || crypto.randomUUID(), type: 'separator' };
@@ -42,9 +43,12 @@ function updateFromEditor() {
     if (!block || block.type !== 'affiliate') return { id: element.dataset.blockId || crypto.randomUUID(), type: 'freeText', html: element.innerHTML };
     block.name = element.querySelector('.affiliate-name')?.textContent?.trim() || block.name;
     const recipes = [{ id: block.recipes?.[0]?.id || crypto.randomUUID(), lines: [] }];
-    [...element.children].slice(1).forEach((child) => { if (child.classList.contains('doc-separator')) { if (recipes.at(-1).lines.length) recipes.push({ id: crypto.randomUUID(), lines: [] }); } else if (child.classList.contains('recipe-line')) recipes.at(-1).lines.push(parseLine(child.textContent, child.dataset.lineId)); });
+    [...element.children].slice(1).forEach((child) => { if (child.classList.contains('doc-separator')) { if (recipes.at(-1).lines.length) recipes.push({ id: crypto.randomUUID(), lines: [] }); } else if (child.classList.contains('recipe-line')) recipes.at(-1).lines.push(parseLine(child.textContent, child.dataset.lineId, child.dataset.assignmentId)); });
     block.recipes = recipes.filter((recipe) => recipe.lines.length); return block;
   });
+  const presentAssignmentIds = new Set();
+  (documentState.assignments || []).forEach((assignment) => { const found = documentState.blocks.some((block) => block.type === 'affiliate' && normalizeText(block.name) === normalizeText(assignment.affiliateName) && Boolean(block.ayer) === Boolean(assignment.ayer) && (block.recipes || []).some((recipe) => (recipe.lines || []).some((line) => line.assignmentId === assignment.id || (normalizeText(line.medication) === normalizeText(assignment.medication) && Number(line.quantity) === Number(assignment.quantity))))); if (found) presentAssignmentIds.add(assignment.id); });
+  [...previousAssignmentIds].filter((assignmentId) => !presentAssignmentIds.has(assignmentId)).forEach((assignmentId) => { documentState.assignments = documentState.assignments.filter((assignment) => assignment.id !== assignmentId); chrome.runtime.sendMessage({ type: 'PHARMAFLOW_REMOVE_ASSIGNMENT', assignmentId }); });
   scheduleSave(); updateCount();
 }
 function normalizeManualSeparators() { [...editor.children].forEach((child) => { if (child.classList.contains('recipe-block') || child.classList.contains('doc-separator')) return; if (/^-{5,}$/.test(child.textContent?.trim() || '')) { const hr = document.createElement('div'); hr.className = 'doc-separator'; hr.dataset.blockId = crypto.randomUUID(); child.replaceWith(hr); } }); }
@@ -57,7 +61,7 @@ function appendAffiliateEntry(name, medication, quantity, ayer, assignmentId) {
   let block = documentState.blocks.find((item) => item.type === 'affiliate' && normalizeText(item.name) === key && Boolean(item.ayer) === Boolean(ayer));
   if (!block) { block = createAffiliateBlock(name, ayer); block.recipes[0].lines = []; documentState.blocks.push(block); }
   if ((block.recipes.at(-1)?.lines.length || 0) >= 2) block.recipes.push({ id: crypto.randomUUID(), lines: [] });
-  block.recipes.at(-1).lines.push(createRecipeLine(medication, quantity));
+  block.recipes.at(-1).lines.push(createRecipeLine(medication, quantity, assignmentId));
   if (assignmentId) block.assignmentIds = [...new Set([...(block.assignmentIds || []), assignmentId])];
 }
 function materializeAssignment(assignment) { appendAffiliateEntry(assignment.affiliateName || 'NOMBRE APELLIDO', assignment.medication, assignment.quantity, Boolean(assignment.ayer), assignment.id); }
@@ -90,5 +94,6 @@ document.querySelector('#cart-recipe-form').addEventListener('submit', (event) =
 
 document.querySelector('#generate-list').addEventListener('click', () => { const grouped = new Map(); let total = 0; let ayerTotal = 0; documentState.blocks.filter((block) => block.type === 'affiliate').forEach((block) => { const recipes = block.recipes?.length || 0; if (!recipes) return; const key = normalizeText(block.name); const row = grouped.get(key) || { name: block.name, total: 0, ayer: 0 }; row.total += recipes; if (block.ayer) { row.ayer += recipes; ayerTotal += recipes; } total += recipes; grouped.set(key, row); }); let text = [...grouped.values()].map((row) => `${row.name} - ${row.total}${row.ayer ? ` (${row.ayer} AYER)` : ''}`).join('\n'); text += `\n\nTotal de recetas: ${total}`; if (ayerTotal) text += `\nTotal sin las de AYER: ${total - ayerTotal}`; document.querySelector('#recipe-list').textContent = text; document.querySelector('#list-dialog').showModal(); });
 document.querySelector('#close-list').addEventListener('click', () => document.querySelector('#list-dialog').close()); document.querySelector('#print-list').addEventListener('click', () => window.print());
-chrome.runtime.onMessage.addListener((message) => { if (message?.type !== 'PHARMAFLOW_ASSIGNMENT_READY') return; if (!(documentState.assignments || []).some((assignment) => assignment.id === message.assignment.id)) documentState.assignments = [...(documentState.assignments || []), message.assignment]; materializeAssignment(message.assignment); render(); updateCount(); scheduleSave(); });
+function removeAssignmentFromDocument(assignmentId) { const removed = (documentState.assignments || []).find((assignment) => assignment.id === assignmentId); documentState.assignments = (documentState.assignments || []).filter((assignment) => assignment.id !== assignmentId); let fallbackUsed = false; documentState.blocks = documentState.blocks.flatMap((block) => { if (block.type !== 'affiliate') return [block]; block.recipes = (block.recipes || []).map((recipe) => ({ ...recipe, lines: (recipe.lines || []).filter((line) => { if (line.assignmentId === assignmentId) return false; if (!fallbackUsed && removed && normalizeText(block.name) === normalizeText(removed.affiliateName) && Boolean(block.ayer) === Boolean(removed.ayer) && normalizeText(line.medication) === normalizeText(removed.medication)) { fallbackUsed = true; return false; } return true; }) })).filter((recipe) => recipe.lines.length); if (!block.recipes.length) return []; block.assignmentIds = (block.assignmentIds || []).filter((id) => id !== assignmentId); return [block]; }); render(); updateCount(); scheduleSave(); }
+chrome.runtime.onMessage.addListener((message) => { if (message?.type === 'PHARMAFLOW_ASSIGNMENT_READY') { if (!(documentState.assignments || []).some((assignment) => assignment.id === message.assignment.id)) documentState.assignments = [...(documentState.assignments || []), message.assignment]; materializeAssignment(message.assignment); render(); updateCount(); scheduleSave(); } if (message?.type === 'PHARMAFLOW_ASSIGNMENT_REMOVED') removeAssignmentFromDocument(message.assignmentId); });
 load();
